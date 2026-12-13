@@ -149,3 +149,27 @@ one-probe readout beyond `C ~ d`, that is the first falsification signal.
   `--threshold-scale` for sensitivity checks.
 - The block-support mode is a first approximation to the structured-code
   achievability regime, not the full `d²/s²` block decoder.
+- `mqar_phase.py` is a static readout benchmark, not the learned sequence
+  harness; it does not train code heads or a decoder.
+
+## Next implementation sections (pending)
+
+These are the remaining sections from the proposal, in build order:
+
+1. **Learned MQAR harness** (`src/tasks/mqar_learned.py`, `experiments/train_mqar.py`):
+   tokenised key-value sequences, causal state construction, next-token/value
+   loss, length extrapolation, and the slot-selection / within-slot
+   superposition split.
+2. **Sparse code heads** (`src/models/sparse_memory.py`): top-`s` key/value
+   projections, straight-through support estimator, additive / delta / gated
+   state updates, optional block-sparse state.
+3. **Amortized decoder** (`src/models/decoder.py`): `D_θ(Sq, SQ, q)`, trained
+   with reconstruction loss on stored pairs and a support-prediction loss.
+4. **Trigger calibration** (`src/models/trigger.py`): residual norm, probe
+   variance, learned confidence, and the compute-penalty objective.
+5. **Learned baselines**: linear/gated readout, attention over slots, and
+   equal-parameter/equal-FLOP comparisons.
+
+The synthetic phase diagram and static MQAR benchmark are the go/no-go gates
+for sections 1–5.  If the decoder cannot beat one-probe readout at controlled
+scale, the learned harness is not justified.
