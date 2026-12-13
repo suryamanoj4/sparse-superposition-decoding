@@ -21,11 +21,13 @@ Implemented now:
   - block-address readout for the structured `d²/s²` regime;
   - oracle support and oracle value baselines;
 - phase-diagram sweep over `d`, `C/d`, `s`, `T`, and support mode;
+- static many-query MQAR-style benchmark with queried pairs plus unqueried
+  distractors (readout-level, no sequence training);
 - CSV summaries and plots.
 
 Not implemented yet:
 
-- the MQAR task and training harness;
+- the learned MQAR sequence/training harness;
 - learned sparse code heads;
 - the amortized decoder;
 - block-sparse state;
@@ -62,6 +64,12 @@ Full sweep:
 python experiments/synthetic_phase.py --preset full --out results/full
 ```
 
+Static MQAR-style recall sweep:
+
+```bash
+python experiments/mqar_phase.py --preset quick --out results/mqar_quick
+```
+
 Tests:
 
 ```bash
@@ -74,9 +82,11 @@ Cluster run (IIIT Slurm, `u22` partition; the sweep is NumPy-only):
 sbatch scripts/run_synthetic.sbatch
 ```
 
-The script loads Python 3.12, creates a local venv, installs `requirements.txt`,
-and runs the full phase sweep into `results/cluster_full`.  See the top of the
-script for the account/QOS/partition settings.
+The script uses the compute node's Python 3.10, installs missing dependencies
+into a project-local `PYTHONUSERBASE=.pyuser`, and runs the full phase sweep
+into `results/cluster_full`.  It uses `--account=research --qos=medium`, the
+only combination that started immediately for this user.  See the top of the
+script for the settings.
 
 ## Outputs
 
@@ -108,7 +118,9 @@ src/states.py       state construction and probes
 src/decoders.py     linear, threshold, top-k, matrix-OMP, IHT, block-address
 src/metrics.py      recovery metrics
 src/tasks/synthetic.py  one trial + decoder dispatch
-experiments/synthetic_phase.py  sweep CLI
+src/tasks/mqar.py   static many-query recall with distractors
+experiments/synthetic_phase.py  phase sweep CLI
+experiments/mqar_phase.py  MQAR-style sweep CLI
 analysis/plots.py   phase-diagram figures
 tests/test_core.py  shape, probe, decoder, and smoke tests
 ```

@@ -123,3 +123,30 @@ key/value-block pairs. At `d=32`:
 This is the positive side of the story: structured addressing reaches `d²/s²`,
 while random sparse codes with a generic decoder do not. The paper should make
 this regime boundary explicit instead of claiming `C ~ Td` for all codes.
+
+## Follow-up: static MQAR-style many-query recall
+
+`experiments/mqar_phase.py` adds the readout-level MQAR benchmark: `P` queried
+key-value pairs plus `D` unqueried distractor pairs are written into one state,
+and every query is decoded independently.  It is not the learned sequence
+harness yet, but it tests the interaction that matters for the paper:
+many queries, distractors, and within-state interference.
+
+Quick sweep, `d=32`, 4 queried pairs, 5 seeds, query budget 4:
+
+| decoder | D=0, T=1 | D=0, T=16 | D=32, T=1 | D=32, T=16 |
+|---|---:|---:|---:|---:|
+| linear | 0.233 | 0.233 | 1.072 | 1.072 |
+| matrix-OMP | 0.223 | 0.000 | 0.987 | 0.669 |
+| matrix-IHT | 0.149 | 0.000 | 0.696 | 0.547 |
+
+At `P=16, D=8`, `s=4`: linear error 0.816, matrix-OMP 0.387 (exact 0.75),
+matrix-IHT 0.205 (exact 0.95) at `T=16`.  The qualitative pattern is the same
+as the single-query phase diagram: one probe is interference-limited, extra
+probes plus a sparse decoder help substantially, and IHT is stronger than OMP
+in the harder cells.  The wall reappears when total atoms exceed roughly `d`
+(`C/d > 1`), especially with many distractors.
+
+The next step is the learned sequence harness, where the state is built
+causally and the decoder is trained with the code, not only evaluated on
+random atoms.

@@ -7,6 +7,7 @@ import numpy as np
 from src.codes import sample_atoms
 from src.decoders import block_address_readout, matrix_iht, matrix_omp, soft_threshold
 from src.states import build_state, make_probes
+from src.tasks.mqar import DEFAULT_DECODERS as MQAR_DECODERS, MQARSpec, run_trial as run_mqar_trial
 from src.tasks.synthetic import (
     BLOCK_DECODERS,
     DEFAULT_DECODERS,
@@ -108,6 +109,21 @@ class TestTrial(unittest.TestCase):
         rows = run_trial(spec)
         self.assertEqual(len(rows), len(BLOCK_DECODERS))
         self.assertEqual({row["decoder"] for row in rows}, set(BLOCK_DECODERS))
+
+    def test_mqar_rows_and_exact_recovery_with_full_probes(self) -> None:
+        spec = MQARSpec(
+            d=8,
+            num_pairs=2,
+            num_distractors=0,
+            sparsity=1,
+            num_probes=8,
+            seed=21,
+            query_limit=2,
+        )
+        rows = run_mqar_trial(spec)
+        self.assertEqual(len(rows), 2 * len(MQAR_DECODERS))
+        omp = [row for row in rows if row["decoder"] == "matrix_omp"]
+        self.assertTrue(all(row["exact"] == 1.0 for row in omp))
 
 
 if __name__ == "__main__":
