@@ -33,7 +33,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from analysis.plots import make_all  # noqa: E402
-from src.tasks.synthetic import DEFAULT_DECODERS, TrialSpec, run_trial  # noqa: E402
+from src.tasks.synthetic import (  # noqa: E402
+    BLOCK_DECODERS,
+    DEFAULT_DECODERS,
+    TrialSpec,
+    run_trial,
+)
 
 
 PRESETS = {
@@ -256,7 +261,9 @@ def main() -> None:
                 "max_atoms": args.max_atoms,
                 "threshold_scale": args.threshold_scale,
                 "seed": args.seed,
-                "decoders": list(DEFAULT_DECODERS),
+                "decoders": list(
+                    BLOCK_DECODERS if "block" in modes else DEFAULT_DECODERS
+                ),
             },
             f,
             indent=2,

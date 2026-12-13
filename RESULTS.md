@@ -84,3 +84,42 @@ main result, rather than claim `C ~ Td` for random codes.
 - The `block` mode is a first approximation; it does not implement the full
   `d^2/s^2` block decoder.
 - No MQAR training yet.
+
+## Follow-up: IHT and block-address
+
+After the first sweep, two decoders were added:
+
+- **matrix-IHT**, a column-sparse iterative hard-thresholding decoder;
+- **block-address**, the structured readout that selects a value block instead of
+  demixing the whole state.
+
+### IHT
+
+IHT improves the random-code cells but does not remove the wall. At `d=32`:
+
+| s | C/d | T | matrix-OMP | matrix-IHT |
+|---:|---:|---:|---:|---:|
+| 2 | 2 | 32 | 0.850 | 0.232 |
+| 4 | 2 | 32 | 0.871 | 0.821 |
+| 4 | 4 | 32 | 1.048 | 0.979 |
+
+The `s=2, C/d=2` cell is the first evidence that a stronger decoder can recover
+some of the multi-probe gain. The `s=4` cells remain hard, which suggests either
+a decoder limitation or a genuine random-code capacity limit.
+
+### Block-address
+
+The structured block-address readout is exact through the predicted
+`C = d²/s²` capacity and fails when the block code runs out of unique
+key/value-block pairs. At `d=32`:
+
+| s | d²/s² | C/d at capacity | block-address exact |
+|---:|---:|---:|---:|
+| 1 | 1024 | 32 | 1.00 through C/d=4 |
+| 2 | 256 | 8 | 1.00 through C/d=4 |
+| 4 | 64 | 2 | 1.00 at C/d=1,2; 0.60 at C/d=4 |
+| 8 | 16 | 0.5 | 1.00 at C/d=0.5; 0.60 at C/d=1 |
+
+This is the positive side of the story: structured addressing reaches `d²/s²`,
+while random sparse codes with a generic decoder do not. The paper should make
+this regime boundary explicit instead of claiming `C ~ Td` for all codes.

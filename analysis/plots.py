@@ -67,6 +67,34 @@ def plot_error_curves(summary: list[dict], outdir: Path) -> list[Path]:
             y = [row["rel_err_mean"] for row in rows]
             ax.plot(x, y, marker="o", linewidth=1.5, label=f"matrix-OMP T={t}")
 
+        # IHT at the largest probe count is the strongest sparse-value decoder.
+        iht_rows = _rows(summary, decoder="matrix_iht", mode=mode, d=d, s=s)
+        if iht_rows:
+            t_max = max(int(row["T"]) for row in iht_rows)
+            iht_rows = [row for row in iht_rows if int(row["T"]) == t_max]
+            iht_rows.sort(key=lambda r: r["C_over_d"])
+            ax.plot(
+                [row["C_over_d"] for row in iht_rows],
+                [row["rel_err_mean"] for row in iht_rows],
+                marker="s",
+                linewidth=1.5,
+                linestyle=":",
+                label=f"IHT T={t_max}",
+            )
+
+        # Structured block-address baseline: exact until the code collides.
+        block_rows = _rows(summary, decoder="block_address", mode=mode, d=d, s=s)
+        if block_rows:
+            block_rows.sort(key=lambda r: r["C_over_d"])
+            ax.plot(
+                [row["C_over_d"] for row in block_rows],
+                [row["rel_err_mean"] for row in block_rows],
+                marker="D",
+                linewidth=1.5,
+                color="tab:green",
+                label="block-address",
+            )
+
         ax.set_xscale("log", base=2)
         ax.set_xlabel("C / d")
         ax.set_ylabel("relative value error")

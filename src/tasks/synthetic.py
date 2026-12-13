@@ -9,6 +9,8 @@ import numpy as np
 
 from src.codes import sample_atoms
 from src.decoders import (
+    block_address_readout,
+    matrix_iht,
     matrix_omp,
     oracle_support_readout,
     recover_target,
@@ -23,9 +25,12 @@ DEFAULT_DECODERS = (
     "topk",
     "matrix_omp_1probe",
     "matrix_omp",
+    "matrix_iht",
     "oracle_support",
     "oracle_value",
 )
+
+BLOCK_DECODERS = DEFAULT_DECODERS + ("block_address",)
 
 
 @dataclass(frozen=True)
@@ -79,13 +84,25 @@ def run_trial(spec: TrialSpec) -> list[dict[str, float]]:
     interference = Y[:, 0] - true_value
 
     rows: list[dict[str, float]] = []
-    for decoder in DEFAULT_DECODERS:
+    decoders = BLOCK_DECODERS if spec.mode == "block" else DEFAULT_DECODERS
+    for decoder in decoders:
         start = time.perf_counter()
         selected_count = 0
         if decoder == "oracle_support":
             estimate = oracle_support_readout(Y[:, 0], true_support)
         elif decoder == "oracle_value":
             estimate = true_value.copy()
+        elif decoder == "block_address":
+            estimate = block_address_readout(Y, true_support)
+        elif decoder == "matrix_iht":
+            V_hat = matrix_iht(
+                Y,
+                atoms.keys,
+                probes,
+                spec.sparsity,
+                max_iters=60,
+            )
+            estimate = V_hat[:, target_index].copy()
         elif decoder == "matrix_omp":
             V_hat, selected = matrix_omp(
                 Y,

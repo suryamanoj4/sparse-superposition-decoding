@@ -17,6 +17,8 @@ Implemented now:
   - soft thresholding;
   - top-`s` truncation;
   - matrix-OMP with a known candidate key set;
+  - column-sparse iterative hard thresholding (IHT);
+  - block-address readout for the structured `d²/s²` regime;
   - oracle support and oracle value baselines;
 - phase-diagram sweep over `d`, `C/d`, `s`, `T`, and support mode;
 - CSV summaries and plots.
@@ -66,6 +68,16 @@ Tests:
 python -m unittest discover -s tests
 ```
 
+Cluster run (IIIT Slurm, `u22` partition; the sweep is NumPy-only):
+
+```bash
+sbatch scripts/run_synthetic.sbatch
+```
+
+The script loads Python 3.12, creates a local venv, installs `requirements.txt`,
+and runs the full phase sweep into `results/cluster_full`.  See the top of the
+script for the account/QOS/partition settings.
+
 ## Outputs
 
 Each run writes:
@@ -93,7 +105,7 @@ The key numbers are in `summary.csv`:
 ```text
 src/codes.py        sparse atom sampling
 src/states.py       state construction and probes
-src/decoders.py     linear, threshold, top-k, matrix-OMP
+src/decoders.py     linear, threshold, top-k, matrix-OMP, IHT, block-address
 src/metrics.py      recovery metrics
 src/tasks/synthetic.py  one trial + decoder dispatch
 experiments/synthetic_phase.py  sweep CLI

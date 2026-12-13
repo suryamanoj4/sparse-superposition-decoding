@@ -5,9 +5,14 @@ import unittest
 import numpy as np
 
 from src.codes import sample_atoms
-from src.decoders import matrix_omp, soft_threshold
+from src.decoders import block_address_readout, matrix_iht, matrix_omp, soft_threshold
 from src.states import build_state, make_probes
-from src.tasks.synthetic import DEFAULT_DECODERS, TrialSpec, run_trial
+from src.tasks.synthetic import (
+    BLOCK_DECODERS,
+    DEFAULT_DECODERS,
+    TrialSpec,
+    run_trial,
+)
 
 
 class TestCodes(unittest.TestCase):
@@ -59,6 +64,27 @@ class TestDecoders(unittest.TestCase):
         err = np.linalg.norm(V_hat[:, 0] - atoms.values[:, 0])
         self.assertLess(err, 0.2)
 
+    def test_matrix_iht_returns_column_sparse_estimate(self) -> None:
+        atoms = sample_atoms(12, 8, 2, seed=9)
+        state = build_state(atoms.keys, atoms.values)
+        rng = np.random.default_rng(10)
+        Q = make_probes(12, 12, query=atoms.keys[:, 0], rng=rng)
+        Y = state @ Q
+        V_hat = matrix_iht(Y, atoms.keys, Q, 2, max_iters=20)
+        self.assertEqual(V_hat.shape, atoms.values.shape)
+        self.assertTrue(np.all((V_hat != 0).sum(axis=0) <= 2))
+
+    def test_block_address_is_exact_in_structured_regime(self) -> None:
+        d, s = 16, 2
+        n_blocks = d // s
+        atoms = sample_atoms(d, n_blocks * n_blocks, s, mode="block", seed=11)
+        state = build_state(atoms.keys, atoms.values)
+        rng = np.random.default_rng(12)
+        Q = make_probes(d, d, query=atoms.keys[:, 0], rng=rng)
+        Y = state @ Q
+        estimate = block_address_readout(Y, atoms.value_supports[0])
+        np.testing.assert_allclose(estimate, atoms.values[:, 0], atol=1e-10)
+
 
 class TestTrial(unittest.TestCase):
     def test_trial_rows(self) -> None:
@@ -69,6 +95,19 @@ class TestTrial(unittest.TestCase):
         for row in rows:
             self.assertTrue(0.0 <= row["exact"] <= 1.0)
             self.assertGreaterEqual(row["rel_err"], 0.0)
+
+    def test_block_trial_includes_block_address(self) -> None:
+        spec = TrialSpec(
+            d=8,
+            num_atoms=4,
+            sparsity=2,
+            num_probes=4,
+            mode="block",
+            seed=1,
+        )
+        rows = run_trial(spec)
+        self.assertEqual(len(rows), len(BLOCK_DECODERS))
+        self.assertEqual({row["decoder"] for row in rows}, set(BLOCK_DECODERS))
 
 
 if __name__ == "__main__":

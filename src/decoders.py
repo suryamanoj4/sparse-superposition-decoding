@@ -44,6 +44,76 @@ def oracle_support_readout(y: np.ndarray, true_support: np.ndarray) -> np.ndarra
     return out
 
 
+def block_address_readout(
+    Y: np.ndarray,
+    value_support: np.ndarray,
+    *,
+    key_dot: float = 1.0,
+) -> np.ndarray:
+    """Read one value block from a block-addressed state.
+
+    This is the structured achievability baseline.  With disjoint key and value
+    blocks, and a query equal to the target key, the target value block of
+    ``S q`` contains the target value and no other atom.  The decoder therefore
+    only needs to select the block; it does not need to demix a superposition.
+    """
+
+    if Y.ndim != 2 or Y.shape[1] < 1:
+        raise ValueError("Y must have shape (d, T) with T >= 1")
+    out = np.zeros(Y.shape[0], dtype=np.float64)
+    support = np.asarray(value_support, dtype=np.int64)
+    out[support] = Y[support, 0] / key_dot
+    return out
+
+
+def matrix_iht(
+    Y: np.ndarray,
+    keys: np.ndarray,
+    probes: np.ndarray,
+    sparsity: int,
+    *,
+    max_iters: int = 80,
+    tol: float = 1e-8,
+) -> np.ndarray:
+    """Column-sparse iterative hard thresholding for ``Y = V A``.
+
+    Each column of ``V`` is constrained to have at most ``sparsity`` nonzeros.
+    This is a stronger decoder than matrix-OMP in the sense that it uses the
+    value-sparsity prior during every iteration rather than only at refit time.
+    It is still a local, non-convex method; it is included to test whether the
+    one-probe wall is decoder-limited or information-limited.
+    """
+
+    if Y.ndim != 2 or keys.ndim != 2 or probes.ndim != 2:
+        raise ValueError("Y, keys, and probes must be 2-D")
+    if Y.shape[0] != keys.shape[0] or Y.shape[0] != probes.shape[0]:
+        raise ValueError("dimension mismatch")
+    if Y.shape[1] != probes.shape[1]:
+        raise ValueError("Y and probes must have the same number of probes")
+    if not (1 <= sparsity <= Y.shape[0]):
+        raise ValueError("sparsity must be in [1, d]")
+
+    d, c = keys.shape
+    signatures = keys.T @ probes  # (C, T)
+    lipschitz = float(np.linalg.norm(signatures, 2) ** 2)
+    if lipschitz <= 1e-12:
+        return np.zeros((d, c), dtype=np.float64)
+    step = 1.0 / lipschitz
+    target_norm = max(float(np.linalg.norm(Y)), 1e-12)
+
+    V = np.zeros((d, c), dtype=np.float64)
+    for _ in range(max_iters):
+        residual = Y - V @ signatures
+        if float(np.linalg.norm(residual)) <= tol * target_norm:
+            break
+        V = V + step * (residual @ signatures.T)
+        # Column-wise hard threshold.  The supports of different atoms are
+        # independent in the synthetic model.
+        for j in range(c):
+            V[:, j] = topk(V[:, j], sparsity)
+    return V
+
+
 def matrix_omp(
     Y: np.ndarray,
     keys: np.ndarray,
@@ -172,6 +242,11 @@ def recover_target(
         if target_index in selected:
             return V_hat[:, target_index].copy()
         return np.zeros(d, dtype=np.float64)
+    if decoder == "matrix_iht":
+        V_hat = matrix_iht(Y, keys, probes, sparsity)
+        return V_hat[:, target_index].copy()
+    if decoder == "block_address":
+        raise ValueError("block_address requires the true value block; use the task")
     raise ValueError(f"unknown decoder: {decoder}")
 
 
