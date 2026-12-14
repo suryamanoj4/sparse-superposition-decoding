@@ -25,17 +25,19 @@ Implemented now:
   distractors (readout-level, no sequence training);
 - amortized decoder training on synthetic superpositions
   (`src/learned/`, `experiments/train_amortized.py`);
+- learned sequence MQAR harness comparing a dense matrix state with a
+  structured block-addressed state at equal state size
+  (`src/learned/mqar.py`, `experiments/train_mqar.py`);
 - CSV summaries and plots.
 
 Not implemented yet:
 
-- the learned MQAR sequence/training harness;
 - learned sparse code heads;
-- block-sparse state;
 - trigger calibration;
-- learned baselines (attention over slots, HOLA/DMC/SeKV, full KV).
+- learned baselines (attention over slots, HOLA/DMC/SeKV, full KV);
+- length extrapolation and the full slot-vs-atom task matrix.
 
-Those come after the synthetic phase diagram and the amortized-decoder gate.
+Those come after the current MQAR capacity comparison.
 
 ## Setup
 
@@ -100,6 +102,12 @@ project-local `.pyuser` on first use):
 sbatch scripts/run_amortized.sbatch
 ```
 
+Cluster run for the learned MQAR comparison (block vs matrix state):
+
+```bash
+sbatch scripts/run_mqar.sbatch
+```
+
 The script uses the compute node's Python 3.10, installs missing dependencies
 into a project-local `PYTHONUSERBASE=.pyuser`, and runs the full phase sweep
 into `results/cluster_full`.  It uses `--account=research --qos=medium`, the
@@ -139,12 +147,15 @@ src/tasks/synthetic.py  one trial + decoder dispatch
 src/tasks/mqar.py   static many-query recall with distractors
 src/learned/data.py  on-the-fly superposition dataset
 src/learned/decoder.py  amortized decoder + losses
+src/learned/mqar.py  learned MQAR batches, matrix and block models
 experiments/synthetic_phase.py  phase sweep CLI
 experiments/mqar_phase.py  MQAR-style sweep CLI
 experiments/train_amortized.py  learned-decoder training CLI
+experiments/train_mqar.py  learned MQAR training CLI
 analysis/plots.py   phase-diagram figures
 tests/test_core.py  shape, probe, decoder, and smoke tests
 tests/test_learned.py  learned-decoder shape/backward tests
+tests/test_mqar_learned.py  MQAR batch/model/state-size tests
 ```
 
 ## What the first run is testing
@@ -178,18 +189,16 @@ one-probe readout beyond `C ~ d`, that is the first falsification signal.
 
 These are the remaining sections from the proposal, in build order:
 
-1. **Learned MQAR harness** (`src/tasks/mqar_learned.py`, `experiments/train_mqar.py`):
-   tokenised key-value sequences, causal state construction, next-token/value
-   loss, length extrapolation, and the slot-selection / within-slot
-   superposition split.
-2. **Sparse code heads** (`src/models/sparse_memory.py`): top-`s` key/value
+1. **Sparse code heads** (`src/models/sparse_memory.py`): top-`s` key/value
    projections, straight-through support estimator, additive / delta / gated
-   state updates, optional block-sparse state.
-3. **Trigger calibration** (`src/models/trigger.py`): residual norm, probe
+   state updates.
+2. **Trigger calibration** (`src/models/trigger.py`): residual norm, probe
    variance, learned confidence, and the compute-penalty objective.
-4. **Learned baselines**: linear/gated readout, attention over slots, and
+3. **Learned baselines**: attention over slots, HOLA/DMC/SeKV-style memory, and
    equal-parameter/equal-FLOP comparisons.
+4. **Task matrix**: slot-selection (16/16), within-slot superposition, easy
+   control (16/0), and many-distractor stress cells, plus length extrapolation.
 
-The synthetic phase diagram and static MQAR benchmark are the go/no-go gates
-for sections 1–4.  If the decoder cannot beat one-probe readout at controlled
-scale, the learned harness is not justified.
+The synthetic phase diagram, amortized-decoder gate, and current block-vs-matrix
+MQAR run are the go/no-go gates for sections 1–4.  If atom-level decoding cannot
+beat slot selection at controlled scale, the learned harness is not justified.

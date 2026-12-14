@@ -262,3 +262,32 @@ building the learned MQAR harness around random sparse codes.
 The next learned harness should use the structured/block-sparse state, where
 the decoder can be exact through `C = d^2/s^2`.  The random-code negative
 result stays as the boundary condition.
+
+## Learned MQAR: block-addressed vs dense matrix state
+
+The next gate trains a sequence MQAR model end to end.  Pairs are presented as
+`[key, value]` tokens, followed by query keys; the model predicts the value
+class at each query.  Both state types are matched to 1,024 state entries:
+the matrix uses `d_state = 32`; the block model uses `num_blocks = 64` blocks of
+size `4`, i.e. `64 * 4 * 4 = 1024` entries.
+
+Local single-seed validation (`3,000` steps, `batch=64`, `d_model=64`,
+`num_values=256`, 256 eval samples per cell):
+
+| eval pairs | block accuracy | matrix accuracy |
+|---:|---:|---:|
+| 8 | 1.000 | 1.000 |
+| 16 | 1.000 | 1.000 |
+| 32 | 1.000 | 0.986 |
+| 64 | 1.000 | 0.837 |
+| 128 | 0.167 | 0.486 |
+
+This is the expected capacity signature: the block state is exact through its
+structured capacity (`num_blocks = 64`) and collapses at the collision cliff
+(`128` pairs), while the dense matrix degrades more gracefully but is already
+below the block model at 64 pairs.  The three-seed cluster run is needed before
+making the claim.
+
+Cluster job `131029` (`ssd-mqar`, `u22`/`research`/`medium`, `gnode006`) runs
+both state types for seeds 0, 1, 2 and writes
+`results/cluster_mqar/{block,matrix}_seed{0,1,2}/`.
