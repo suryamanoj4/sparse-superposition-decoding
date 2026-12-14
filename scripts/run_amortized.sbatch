@@ -7,7 +7,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=24G
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=logs/ssd-amortized-%j.out
 #SBATCH --error=logs/ssd-amortized-%j.err
 
@@ -31,6 +31,10 @@ python3 -c 'import torch, numpy; print("torch", torch.__version__, "numpy", nump
 
 for seed in 0 1 2; do
   out="results/cluster_amortized_d32_s4_T16/seed${seed}"
+  if [[ -f "${out}/summary.csv" ]]; then
+    echo "=== seed ${seed} already complete; skipping ==="
+    continue
+  fi
   echo "=== seed ${seed} -> ${out} ==="
   python3 experiments/train_amortized.py \
     --d 32 --sparsity 4 --probes 16 \

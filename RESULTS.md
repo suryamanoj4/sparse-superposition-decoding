@@ -233,18 +233,20 @@ paper as the boundary condition, not as a failure to hide.
 
 ## Amortized decoder on random sparse codes
 
-The first learned-decoder gate trained `AmortizedDecoder` on random `s=4`,
-`d=32`, `T=16` superpositions (`C` sampled from 8 to 128), then evaluated on
-fixed cells.  It saw the same probe matrix `Y = S Q` and query `q` as OMP/IHT.
+The learned-decoder gate trained `AmortizedDecoder` on random `s=4`, `d=32`,
+`T=16` superpositions (`C` sampled from 8 to 128), then evaluated on fixed
+cells.  It saw the same probe matrix `Y = S Q` and query `q` as OMP/IHT.
 
-At `d=32, s=4, T=16` (256 evaluation samples per cell):
+Cluster job `130958` (`gnode008`, `u22`, `research/medium`) completed in
+`01:06:35` with three seeds.  At `d=32, s=4, T=16` (256 evaluation samples per
+cell, mean ± std over seeds):
 
 | C/d | linear err | IHT err | amortized err | IHT exact | amortized exact |
 |---:|---:|---:|---:|---:|---:|
-| 0.5 | 0.664 | 0.063 | 0.382 | 0.957 | 0.680 |
-| 1.0 | 0.942 | 0.461 | 0.577 | 0.398 | 0.203 |
-| 2.0 | 1.379 | 0.762 | 0.759 | 0.066 | 0.035 |
-| 4.0 | 1.942 | 0.913 | 0.879 | 0.016 | 0.000 |
+| 0.5 | 0.669 ± 0.006 | 0.080 ± 0.018 | 0.387 ± 0.010 | 0.935 ± 0.025 | 0.664 ± 0.034 |
+| 1.0 | 0.963 ± 0.019 | 0.445 ± 0.011 | 0.582 ± 0.009 | 0.436 ± 0.038 | 0.201 ± 0.008 |
+| 2.0 | 1.390 ± 0.012 | 0.774 ± 0.008 | 0.763 ± 0.004 | 0.048 ± 0.011 | 0.017 ± 0.016 |
+| 4.0 | 1.978 ± 0.031 | 0.932 ± 0.010 | 0.884 ± 0.006 | 0.012 ± 0.004 | 0.000 ± 0.000 |
 
 The learned decoder beats the plain linear readout, but it does **not** beat
 IHT except by a negligible margin in relative error at `C/d=2`, where IHT has
