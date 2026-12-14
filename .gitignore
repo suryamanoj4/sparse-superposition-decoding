@@ -1,4 +1,5 @@
 .venv/
+.venv312/
 .pyuser/
 __pycache__/
 *.pyc

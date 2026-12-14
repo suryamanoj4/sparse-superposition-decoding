@@ -150,3 +150,113 @@ in the harder cells.  The wall reappears when total atoms exceed roughly `d`
 The next step is the learned sequence harness, where the state is built
 causally and the decoder is trained with the code, not only evaluated on
 random atoms.
+
+## Full synthetic sweep on the cluster
+
+Job `129023` ran the full preset on `gnode008` (`u22`, `research/medium`) and
+completed in `00:29:07` with exit code `0:0`.  It produced 187,000 raw rows and
+9,350 summary rows: `d in {16,32,64}`, `C/d in {0.5,1,2,4,8}`,
+`s in {1,2,4,8,16,32,64}`, `T in {1,2,4,8,16,32,64}`, both `random` and
+`block` supports, 20 trials per cell, `max_atoms=64`.
+
+### Random codes: IHT helps, but the wall is still near `C ~ d`
+
+At `d=64`, exact-recovery rate for matrix-IHT:
+
+| s | T | C/d=1 | C/d=2 | C/d=4 | C/d=8 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0.80 | 0.40 | 0.15 | 0.15 |
+| 1 | 64 | 0.80 | 0.40 | 0.15 | 0.15 |
+| 2 | 1 | 0.80 | 0.55 | 0.30 | 0.00 |
+| 2 | 64 | 0.95 | 0.75 | 0.35 | 0.00 |
+| 4 | 1 | 0.70 | 0.15 | 0.00 | 0.00 |
+| 4 | 64 | 1.00 | 0.55 | 0.00 | 0.00 |
+| 8 | 64 | 1.00 | 0.00 | 0.00 | 0.00 |
+| 16 | 64 | 0.70 | 0.00 | 0.00 | 0.00 |
+
+Key observations:
+
+- More probes help at `C/d=1` and `C/d=2`, but they do **not** move the
+  random-code wall to `C ~ Td`.
+- IHT is substantially stronger than OMP in the hard cells.  At `d=64, s=4,
+  T=64`, OMP is exact at `C/d=1` but drops to 0.00 at `C/d=2`; IHT is 1.00 and
+  0.55 respectively.
+- For `s >= 8`, random codes are effectively dead beyond `C/d=1` even with
+  `T=64`.  This is the opposite of the optimistic `C ~ Td` reading.
+- `s=1` is special but still not `d^2`: IHT is 0.80 at `C/d=1`, 0.40 at
+  `C/d=2`, and 0.15 beyond.
+
+The wall is consistent with the proposal's risk section, not with a universal
+multi-probe capacity theorem.  The honest conclusion is that **generic random
+sparse codes plus generic decoders do not reach the bit bound** in this
+controlled regime.
+
+### Structured block addressing: the positive side
+
+`block_address` remains exact through the predicted `d^2/s^2` capacity and
+fails once the block code is overfilled.  At `d=64`:
+
+| s | `d^2/s^2` | C/d=1 | C/d=2 | C/d=4 | C/d=8 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 4096 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2 | 1024 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 4 | 256 | 1.00 | 1.00 | 1.00 | 0.75 |
+| 8 | 64 | 1.00 | 0.75 | 0.45 | 0.15 |
+| 16 | 16 | 0.80 | 0.40 | 0.05 | 0.00 |
+| 32 | 4 | 0.10 | 0.00 | 0.00 | 0.00 |
+
+The transition tracks `C = d^2/s^2` (for `s=4`, capacity is `C/d=4`; for
+`s=8`, capacity is `C/d=1`; for `s=16`, capacity is `C/d=0.25`), not the
+random-code wall at `C ~ d`.
+
+### Decision
+
+The full sweep sharpens the scientific fork:
+
+1. **If the paper is about generic sparse superposition decoding**, the current
+   result is a negative one: random codes plus OMP/IHT do not reach `C ~ Td`.
+   That can still be a useful controlled study, but it is not the optimistic
+   story in the proposal.
+2. **If the paper is about structured capacity**, the positive result is the
+   `d^2/s^2` block-addressing regime, where atom-level decoding beats slot
+   selection by construction.  The learned harness should therefore use a
+   structured/block-sparse state first, not random codes.
+3. **The missing test** is a learned decoder that shapes the codes or exploits
+   the learned distribution.  If an amortized decoder cannot break the random
+   wall either, the paper should make the structured-vs-random boundary the
+   main result.
+
+The immediate next implementation is the amortized decoder trained on
+synthetic superpositions, followed by the learned MQAR harness on the
+structured/block-sparse state.  The random-code negative result stays in the
+paper as the boundary condition, not as a failure to hide.
+
+## Amortized decoder on random sparse codes
+
+The first learned-decoder gate trained `AmortizedDecoder` on random `s=4`,
+`d=32`, `T=16` superpositions (`C` sampled from 8 to 128), then evaluated on
+fixed cells.  It saw the same probe matrix `Y = S Q` and query `q` as OMP/IHT.
+
+At `d=32, s=4, T=16` (256 evaluation samples per cell):
+
+| C/d | linear err | IHT err | amortized err | IHT exact | amortized exact |
+|---:|---:|---:|---:|---:|---:|
+| 0.5 | 0.664 | 0.063 | 0.382 | 0.957 | 0.680 |
+| 1.0 | 0.942 | 0.461 | 0.577 | 0.398 | 0.203 |
+| 2.0 | 1.379 | 0.762 | 0.759 | 0.066 | 0.035 |
+| 4.0 | 1.942 | 0.913 | 0.879 | 0.016 | 0.000 |
+
+The learned decoder beats the plain linear readout, but it does **not** beat
+IHT except by a negligible margin in relative error at `C/d=2`, where IHT has
+the better exact-recovery rate.  It clearly does not break the random-code
+wall.  At `C/d=0.5` and `C/d=1` it is substantially worse than IHT.
+
+This is the expected negative result for the generic random-code path: an MLP
+trained on the same distribution does not recover the structured sparse
+inverse that IHT already exploits.  It supports making the
+structured-vs-random boundary the main empirical result, and it argues against
+building the learned MQAR harness around random sparse codes.
+
+The next learned harness should use the structured/block-sparse state, where
+the decoder can be exact through `C = d^2/s^2`.  The random-code negative
+result stays as the boundary condition.

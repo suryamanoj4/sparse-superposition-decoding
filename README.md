@@ -23,18 +23,19 @@ Implemented now:
 - phase-diagram sweep over `d`, `C/d`, `s`, `T`, and support mode;
 - static many-query MQAR-style benchmark with queried pairs plus unqueried
   distractors (readout-level, no sequence training);
+- amortized decoder training on synthetic superpositions
+  (`src/learned/`, `experiments/train_amortized.py`);
 - CSV summaries and plots.
 
 Not implemented yet:
 
 - the learned MQAR sequence/training harness;
 - learned sparse code heads;
-- the amortized decoder;
 - block-sparse state;
-- trigger calibration.
+- trigger calibration;
+- learned baselines (attention over slots, HOLA/DMC/SeKV, full KV).
 
-Those come after the phase diagram tells us whether the multi-probe decoder is
-worth building.
+Those come after the synthetic phase diagram and the amortized-decoder gate.
 
 ## Setup
 
@@ -70,6 +71,16 @@ Static MQAR-style recall sweep:
 python experiments/mqar_phase.py --preset quick --out results/mqar_quick
 ```
 
+Amortized decoder (needs the optional PyTorch stack):
+
+```bash
+pip install -r requirements-torch.txt
+python experiments/train_amortized.py \
+  --d 32 --sparsity 4 --probes 16 \
+  --min-atoms 8 --max-atoms 64 --steps 3000 \
+  --out results/amortized_d32_s4_T16
+```
+
 Tests:
 
 ```bash
@@ -80,6 +91,13 @@ Cluster run (IIIT Slurm, `u22` partition; the sweep is NumPy-only):
 
 ```bash
 sbatch scripts/run_synthetic.sbatch
+```
+
+Cluster run for the learned amortized decoder (installs CPU PyTorch into the
+project-local `.pyuser` on first use):
+
+```bash
+sbatch scripts/run_amortized.sbatch
 ```
 
 The script uses the compute node's Python 3.10, installs missing dependencies
@@ -119,10 +137,14 @@ src/decoders.py     linear, threshold, top-k, matrix-OMP, IHT, block-address
 src/metrics.py      recovery metrics
 src/tasks/synthetic.py  one trial + decoder dispatch
 src/tasks/mqar.py   static many-query recall with distractors
+src/learned/data.py  on-the-fly superposition dataset
+src/learned/decoder.py  amortized decoder + losses
 experiments/synthetic_phase.py  phase sweep CLI
 experiments/mqar_phase.py  MQAR-style sweep CLI
+experiments/train_amortized.py  learned-decoder training CLI
 analysis/plots.py   phase-diagram figures
 tests/test_core.py  shape, probe, decoder, and smoke tests
+tests/test_learned.py  learned-decoder shape/backward tests
 ```
 
 ## What the first run is testing
@@ -163,13 +185,11 @@ These are the remaining sections from the proposal, in build order:
 2. **Sparse code heads** (`src/models/sparse_memory.py`): top-`s` key/value
    projections, straight-through support estimator, additive / delta / gated
    state updates, optional block-sparse state.
-3. **Amortized decoder** (`src/models/decoder.py`): `D_θ(Sq, SQ, q)`, trained
-   with reconstruction loss on stored pairs and a support-prediction loss.
-4. **Trigger calibration** (`src/models/trigger.py`): residual norm, probe
+3. **Trigger calibration** (`src/models/trigger.py`): residual norm, probe
    variance, learned confidence, and the compute-penalty objective.
-5. **Learned baselines**: linear/gated readout, attention over slots, and
+4. **Learned baselines**: linear/gated readout, attention over slots, and
    equal-parameter/equal-FLOP comparisons.
 
 The synthetic phase diagram and static MQAR benchmark are the go/no-go gates
-for sections 1–5.  If the decoder cannot beat one-probe readout at controlled
+for sections 1–4.  If the decoder cannot beat one-probe readout at controlled
 scale, the learned harness is not justified.

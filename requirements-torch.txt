@@ -1,0 +1,10 @@
+# Optional PyTorch stack for the learned decoder and MQAR harness.
+#
+# CPU / macOS:
+#   pip install -r requirements-torch.txt
+#
+# CUDA 11.8 (recommended for the 2080 Ti cluster):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu118
+#
+torch>=2.0
+numpy>=1.26
