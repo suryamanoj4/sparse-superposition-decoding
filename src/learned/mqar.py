@@ -44,6 +44,7 @@ class MQARConfig:
     max_pairs: int = 32
     num_queries: int = 16
     seed: int = 0
+    distinct_key_patterns: bool = False
 
     @property
     def num_keys(self) -> int:
@@ -231,19 +232,49 @@ class MatrixMQAR(_BaseMQAR):
 
 
 class BlockMQAR(_BaseMQAR):
-    """Block-addressed state with fixed random key patterns."""
+    """Block-addressed state with fixed random key patterns.
+
+    With ``distinct_key_patterns`` each key in a block gets its own fixed
+    pattern, so a block can hold ``keys_per_block`` superposed atoms.  The
+    demix readout applies the per-block pseudo-inverse of the key matrix to
+    recover the value columns; the standard slot readout instead projects onto
+    a single pattern.
+    """
 
     def __init__(self, config: MQARConfig) -> None:
         super().__init__(config, config.block_size)
-        patterns = torch.randn(config.num_blocks, config.block_size)
+        if config.distinct_key_patterns:
+            patterns = torch.randn(config.num_keys, config.block_size)
+        else:
+            patterns = torch.randn(config.num_blocks, config.block_size)
         patterns = patterns / patterns.norm(dim=-1, keepdim=True).clamp_min(1e-8)
         self.register_buffer("key_patterns", patterns)
+        if config.distinct_key_patterns:
+            # K: (num_blocks, block_size, keys_per_block), columns are patterns.
+            key_matrix = patterns.view(
+                config.num_blocks, config.keys_per_block, config.block_size
+            ).transpose(1, 2)
+            # S_b = V_b K_b^T; pinv(K_b^T) recovers V_b = S_b pinv(K_b^T)
+            # when keys_per_block <= block_size.
+            demix = torch.linalg.pinv(key_matrix.transpose(1, 2))
+            self.register_buffer("demix", demix)
 
-    def forward(self, tokens: torch.Tensor, roles: torch.Tensor, block_ids: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        tokens: torch.Tensor,
+        roles: torch.Tensor,
+        block_ids: torch.Tensor,
+        use_demix: bool | None = None,
+    ) -> torch.Tensor:
         x = self._embed(tokens, roles)
         batch, length, _ = x.shape
         s = self.config.block_size
         n = self.config.num_blocks
+        kpb = self.config.keys_per_block
+        demix = self.config.distinct_key_patterns if use_demix is None else use_demix
+        if demix and not self.config.distinct_key_patterns:
+            raise ValueError("demix readout requires distinct_key_patterns=True")
+
         state = x.new_zeros(batch, n, s, s)
         pending_block = torch.zeros(batch, dtype=torch.long, device=x.device)
         pending_pattern = x.new_zeros(batch, s)
@@ -253,12 +284,15 @@ class BlockMQAR(_BaseMQAR):
         for t in range(length):
             role = roles[:, t]
             block = block_ids[:, t].clamp_min(0)
-            pattern = self.key_patterns[block]
+            if self.config.distinct_key_patterns:
+                key_idx = tokens[:, t].clamp(0, self.config.num_keys - 1)
+                pattern = self.key_patterns[key_idx]
+            else:
+                pattern = self.key_patterns[block]
             val_vec = self.value_proj(x[:, t])
 
             is_key = role == ROLE_KEY
             is_value = role == ROLE_VALUE
-            is_query = role == ROLE_QUERY
             is_sep = role == ROLE_SEP
 
             pending_block = torch.where(is_key, block, pending_block)
@@ -269,7 +303,12 @@ class BlockMQAR(_BaseMQAR):
             state[arange, pending_block] = state[arange, pending_block] + update
 
             selected = state[arange, block]
-            readout = torch.einsum("bij,bj->bi", selected, pattern)
+            if demix:
+                values = torch.bmm(selected, self.demix[block])
+                offset = (tokens[:, t] % kpb).clamp(0, kpb - 1)
+                readout = values[arange, :, offset]
+            else:
+                readout = torch.einsum("bij,bj->bi", selected, pattern)
             logits[:, t] = self.out(readout)
 
             pending_pattern = torch.where(is_sep.unsqueeze(-1), torch.zeros_like(pending_pattern), pending_pattern)

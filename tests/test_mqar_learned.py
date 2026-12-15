@@ -62,6 +62,29 @@ class MQARLearnedTest(unittest.TestCase):
         self.assertGreater(sum(p.numel() for p in matrix.parameters()), 0)
         self.assertGreater(sum(p.numel() for p in block.parameters()), 0)
 
+    def test_distinct_patterns_demix_is_exact_in_structured_regime(self) -> None:
+        from dataclasses import replace
+
+        from src.learned.mqar import build_model, make_batch
+
+        cfg = replace(self._config(), distinct_key_patterns=True)
+        model = build_model("block", cfg)
+        batch = make_batch(cfg, 2, 4, seed=2)
+        logits = model(batch["tokens"], batch["roles"], batch["block_ids"], use_demix=True)
+        self.assertEqual(logits.shape, (2, batch["tokens"].shape[1], cfg.num_values))
+
+        # S_b = V_b K_b^T  =>  S_b @ pinv(K_b^T) = V_b for full-rank K_b.
+        patterns = model.key_patterns.view(
+            cfg.num_blocks, cfg.keys_per_block, cfg.block_size
+        )
+        key_matrix = patterns.transpose(1, 2)  # (blocks, block_size, keys_per_block)
+        values = torch.randn(
+            cfg.num_blocks, cfg.block_size, cfg.keys_per_block
+        )
+        state = values @ key_matrix.transpose(1, 2)
+        recovered = state @ model.demix
+        self.assertTrue(torch.allclose(recovered, values, atol=1e-4))
+
 
 if __name__ == "__main__":
     unittest.main()

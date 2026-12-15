@@ -288,3 +288,18 @@ structured capacity (`num_blocks = 64`) and collapses at the collision cliff
 (`128` pairs), while the dense matrix degrades more gracefully but is already
 below the block model at 64 pairs.  The three seeds are tightly clustered, so
 the capacity crossing is not a seed artifact.
+
+## Distinct key patterns and block demixing
+
+The first learned MQAR used one key pattern per block, so all `keys_per_block=4` keys in a block addressed the same slot. Adding `--distinct-key-patterns` gives each key its own pattern inside the block. The block state is then `S_b = V_b K_b^T`, and the demix readout recovers `V_b = S_b pinv(K_b^T)`, selecting the queried key's within-block column.
+
+Local single-seed run (`num_blocks=64, block_size=4, keys_per_block=4`, 3000 steps):
+
+| pairs | linear slot readout | block demix |
+|---:|---:|---:|
+| 64 | 1.000 | 1.000 |
+| 128 | 0.406 | 1.000 |
+| 192 | 0.205 | 1.000 |
+| 256 | 0.117 | 1.000 |
+
+Demix recovers exactly through `num_blocks * block_size = 256` pairs, while the linear slot readout collapses after `num_blocks = 64`. This is the direct atom-vs-slot demonstration. Cluster job `scripts/run_mqar_distinct.sbatch` runs 3 seeds.

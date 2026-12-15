@@ -44,6 +44,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--d-state", type=int, default=32)
     p.add_argument("--max-pairs", type=int, default=32)
     p.add_argument("--num-queries", type=int, default=16)
+    p.add_argument("--distinct-key-patterns", action="store_true")
     p.add_argument("--steps", type=int, default=3000)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--eval-size", type=int, default=256)
@@ -67,6 +68,7 @@ def config_from_args(args: argparse.Namespace) -> MQARConfig:
         max_pairs=args.max_pairs,
         num_queries=args.num_queries,
         seed=args.seed,
+        distinct_key_patterns=args.distinct_key_patterns,
     )
 
 
@@ -91,6 +93,7 @@ def evaluate(
     batch_size: int,
     seed: int,
     device: torch.device,
+    use_demix: bool | None = None,
 ) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
@@ -107,7 +110,10 @@ def evaluate(
             seed=seed + offset,
             device=device,
         )
-        logits = model(batch["tokens"], batch["roles"], batch["block_ids"])
+        if hasattr(model, "demix") and use_demix is not None:
+            logits = model(batch["tokens"], batch["roles"], batch["block_ids"], use_demix=use_demix)
+        else:
+            logits = model(batch["tokens"], batch["roles"], batch["block_ids"])
         mask = batch["targets"].ne(-100)
         if bool(mask.any()):
             flat_logits = logits[mask]
@@ -196,27 +202,33 @@ def main() -> None:
             writer.writerows(history)
 
     rows: list[dict[str, float]] = []
+    readouts = ["linear"]
+    if args.kind == "block" and args.distinct_key_patterns:
+        readouts.append("demix")
     for num_pairs in args.eval_pairs:
-        result = evaluate(
-            model,
-            config,
-            num_pairs,
-            length=args.eval_size,
-            batch_size=args.batch_size,
-            seed=args.seed + 1000 + num_pairs,
-            device=device,
-        )
-        rows.append(
-            {
-                "kind": args.kind,
-                "num_pairs": num_pairs,
-                "num_queries": min(args.num_queries, num_pairs),
-                "eval_n": result["n"],
-                "loss": result["loss"],
-                "accuracy": result["accuracy"],
-            }
-        )
-        print(f"eval pairs={num_pairs:3d} acc={result['accuracy']:.3f}", flush=True)
+        for readout in readouts:
+            result = evaluate(
+                model,
+                config,
+                num_pairs,
+                length=args.eval_size,
+                batch_size=args.batch_size,
+                seed=args.seed + 1000 + num_pairs,
+                device=device,
+                use_demix=(readout == "demix") if readout != "linear" else (False if args.distinct_key_patterns else None),
+            )
+            rows.append(
+                {
+                    "kind": args.kind,
+                    "readout": readout,
+                    "num_pairs": num_pairs,
+                    "num_queries": min(args.num_queries, num_pairs),
+                    "eval_n": result["n"],
+                    "loss": result["loss"],
+                    "accuracy": result["accuracy"],
+                }
+            )
+            print(f"eval readout={readout:5s} pairs={num_pairs:3d} acc={result['accuracy']:.3f}", flush=True)
 
     with (args.out / "metrics.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
