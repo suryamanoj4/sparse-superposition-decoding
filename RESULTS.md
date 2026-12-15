@@ -303,3 +303,25 @@ Local single-seed run (`num_blocks=64, block_size=4, keys_per_block=4`, 3000 ste
 | 256 | 0.117 | 1.000 |
 
 Demix recovers exactly through `num_blocks * block_size = 256` pairs, while the linear slot readout collapses after `num_blocks = 64`. This is the direct atom-vs-slot demonstration. Cluster job `scripts/run_mqar_distinct.sbatch` runs 3 seeds.
+
+## Distinct-pattern MQAR on the cluster (job 131586)
+
+Job `131586` (`ssd-mqar-distinct`) completed in `00:11:17` on `gnode002`
+(`u22`, `research/medium`), three seeds.  The block memory had
+`num_blocks=64`, `block_size=4`, `keys_per_block=4`, so the structured
+capacity is `64 * 4 = 256` pairs.
+
+| pairs | linear readout | demix readout |
+|---:|---:|---:|
+| 8 | 1.000 | 1.000 |
+| 16 | 1.000 | 1.000 |
+| 32 | 1.000 | 1.000 |
+| 64 | 1.000 | 1.000 |
+| 128 | 0.407 ± 0.002 | 1.000 |
+| 192 | 0.204 ± 0.009 | 1.000 |
+| 256 | 0.109 ± 0.004 | 1.000 |
+
+This is the clean positive result: slot-level linear readout collapses once
+the number of pairs exceeds the number of blocks, while exact block demixing
+recovers all keys through the full structured capacity.  The three seeds agree
+to within 0.01 at every cell.
