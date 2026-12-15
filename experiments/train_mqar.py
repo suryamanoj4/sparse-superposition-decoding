@@ -160,9 +160,14 @@ def main() -> None:
     history: list[dict[str, float]] = []
     running: list[float] = []
     t0 = time.time()
+    state_entries = (
+        args.d_state ** 2
+        if args.kind == "matrix"
+        else (args.num_blocks * args.block_size if args.kind == "slot" else args.num_blocks * args.block_size ** 2)
+    )
     print(
         f"kind={args.kind} params={count_parameters(model)} device={device} "
-        f"state_entries={args.d_state ** 2 if args.kind == 'matrix' else args.num_blocks * args.block_size ** 2}",
+        f"state_entries={state_entries}",
         flush=True,
     )
 

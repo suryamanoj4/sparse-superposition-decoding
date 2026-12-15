@@ -376,41 +376,60 @@ class BlockMQAR(_BaseMQAR):
 
 
 class SlotMQAR(_BaseMQAR):
-    """Attention over ``num_blocks`` value slots (the slot-selection baseline)."""
+    """Attention over slots with fixed per-key patterns (key-bound baseline)."""
 
     def __init__(self, config: MQARConfig) -> None:
-        super().__init__(config, config.block_size)
-        self.query_proj = nn.Linear(config.d_model, config.block_size, bias=False)
+        key_dim = max(1, config.block_size // 2)
+        val_dim = max(1, config.block_size - key_dim)
+        super().__init__(config, val_dim)
+        self.key_dim = key_dim
+        self.val_dim = val_dim
+        patterns = torch.randn(config.num_keys, key_dim)
+        patterns = patterns / patterns.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+        self.register_buffer("slot_key_patterns", patterns)
+        self.scale = nn.Parameter(torch.tensor(10.0))
 
-    def forward(self, tokens: torch.Tensor, roles: torch.Tensor, block_ids: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        tokens: torch.Tensor,
+        roles: torch.Tensor,
+        block_ids: torch.Tensor,
+    ) -> torch.Tensor:
         x = self._embed(tokens, roles)
         batch, length, _ = x.shape
         n = self.config.num_blocks
-        s = self.config.block_size
-        state = x.new_zeros(batch, n, s)
+        kd = self.key_dim
+        vd = self.val_dim
+        state_keys = x.new_zeros(batch, n, kd)
+        state_vals = x.new_zeros(batch, n, vd)
         pending_block = torch.zeros(batch, dtype=torch.long, device=x.device)
+        pending_pattern = x.new_zeros(batch, kd)
         logits = x.new_zeros(batch, length, self.config.num_values)
-        arange = torch.arange(batch, device=x.device)
 
         for t in range(length):
             role = roles[:, t]
             block = block_ids[:, t].clamp_min(0)
+            key_idx = tokens[:, t].clamp(0, self.config.num_keys - 1)
+            key_pattern = self.slot_key_patterns[key_idx]
             val_vec = self.value_proj(x[:, t])
+
             is_key = role == ROLE_KEY
             is_value = role == ROLE_VALUE
 
             pending_block = torch.where(is_key, block, pending_block)
+            pending_pattern = torch.where(is_key.unsqueeze(-1), key_pattern, pending_pattern)
+
             active = is_value.float().unsqueeze(-1) * torch.nn.functional.one_hot(
                 pending_block, num_classes=n
             ).float()
-            state = state + active.unsqueeze(-1) * val_vec.unsqueeze(1)
+            state_keys = state_keys + active.unsqueeze(-1) * pending_pattern.unsqueeze(1)
+            state_vals = state_vals + active.unsqueeze(-1) * val_vec.unsqueeze(1)
 
-            query_vec = self.query_proj(x[:, t])
-            scores = torch.einsum("bnd,bd->bn", state, query_vec)
+            query_pattern = self.slot_key_patterns[key_idx]
+            scores = torch.einsum("bkd,bd->bk", state_keys, query_pattern) * self.scale
             attn = torch.softmax(scores, dim=-1)
-            readout = torch.einsum("bn,bnd->bd", attn, state)
+            readout = torch.einsum("bk,bkv->bv", attn, state_vals)
             logits[:, t] = self.out(readout)
-            # SEP resets no state; slots persist across the sequence.
 
         return logits
 

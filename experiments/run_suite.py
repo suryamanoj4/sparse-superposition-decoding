@@ -104,6 +104,38 @@ CONFIGS: list[dict[str, object]] = [
         "steps": 3000,
         "eval_pairs": [8, 16, 32, 64, 128],
     },
+    {
+        "name": "slot_attention_L64",
+        "kind": "slot",
+        "num_blocks": 64,
+        "block_size": 16,
+        "keys_per_block": 4,
+        "lr": "3e-3",
+        "steps": 1500,
+        "eval_pairs": [8, 16, 32, 64, 128, 192, 256],
+    },
+    {
+        "name": "slot_attention_L128",
+        "kind": "slot",
+        "num_blocks": 128,
+        "block_size": 8,
+        "keys_per_block": 2,
+        "lr": "3e-3",
+        "steps": 1500,
+        "eval_pairs": [8, 16, 32, 64, 128, 192, 256],
+    },
+    {
+        "name": "block_distinct_kpb2",
+        "kind": "block",
+        "distinct": True,
+        "num_blocks": 64,
+        "block_size": 4,
+        "keys_per_block": 2,
+        "eval_trigger": True,
+        "lr": "1e-3",
+        "steps": 3000,
+        "eval_pairs": [8, 16, 32, 64, 128],
+    },
 ]
 
 
