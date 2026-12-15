@@ -33,6 +33,15 @@ ROLE_QUERY = 2
 ROLE_SEP = 3
 
 
+def _sparsify(x: torch.Tensor, k: int) -> torch.Tensor:
+    """Keep the top-k coordinates (non-differentiable support, straight values)."""
+    if k <= 0 or k >= x.shape[-1]:
+        return x
+    idx = x.abs().topk(k, dim=-1).indices
+    mask = torch.zeros_like(x).scatter_(-1, idx, 1.0)
+    return x * mask
+
+
 @dataclass(frozen=True)
 class MQARConfig:
     num_blocks: int = 64
@@ -45,6 +54,13 @@ class MQARConfig:
     num_queries: int = 16
     seed: int = 0
     distinct_key_patterns: bool = False
+    update_rule: str = "additive"
+    sparse_k: int = 0
+    sparse_v: int = 0
+
+    def __post_init__(self) -> None:
+        if self.update_rule not in {"additive", "delta", "gated"}:
+            raise ValueError(f"unknown update_rule: {self.update_rule}")
 
     @property
     def num_keys(self) -> int:
@@ -200,6 +216,8 @@ class MatrixMQAR(_BaseMQAR):
         super().__init__(config, config.d_state)
         self.key_proj = nn.Linear(config.d_model, config.d_state, bias=False)
         self.query_proj = nn.Linear(config.d_model, config.d_state, bias=False)
+        if config.update_rule == "gated":
+            self.gate_proj = nn.Linear(config.d_model, config.d_state, bias=False)
 
     def forward(self, tokens: torch.Tensor, roles: torch.Tensor, block_ids: torch.Tensor) -> torch.Tensor:
         x = self._embed(tokens, roles)
@@ -214,14 +232,31 @@ class MatrixMQAR(_BaseMQAR):
             key_vec = self.key_proj(x[:, t])
             val_vec = self.value_proj(x[:, t])
             query_vec = self.query_proj(x[:, t])
+            if self.config.sparse_k:
+                key_vec = torch.nn.functional.normalize(_sparsify(key_vec, self.config.sparse_k), dim=-1)
+            if self.config.sparse_v:
+                val_vec = torch.nn.functional.normalize(_sparsify(val_vec, self.config.sparse_v), dim=-1)
+            if self.config.update_rule == "delta":
+                key_vec = torch.nn.functional.normalize(key_vec, dim=-1)
 
             is_key = (role == ROLE_KEY).unsqueeze(-1)
             is_value = (role == ROLE_VALUE).unsqueeze(-1)
             is_sep = (role == ROLE_SEP).unsqueeze(-1)
 
             pending_key = torch.where(is_key, key_vec, pending_key)
-            update = val_vec.unsqueeze(2) * pending_key.unsqueeze(1)
-            state = state + update * is_value.unsqueeze(-1)
+            if self.config.update_rule == "delta":
+                predicted = torch.einsum("bij,bj->bi", state, pending_key)
+                residual = val_vec - predicted
+                update = residual.unsqueeze(2) * pending_key.unsqueeze(1)
+            else:
+                update = val_vec.unsqueeze(2) * pending_key.unsqueeze(1)
+
+            if self.config.update_rule == "gated":
+                gate = torch.sigmoid(self.gate_proj(x[:, t])).unsqueeze(-1)
+                decayed = state * gate
+                state = torch.where(is_value.unsqueeze(-1), decayed + update, state)
+            else:
+                state = state + update * is_value.unsqueeze(-1)
 
             readout = torch.einsum("bij,bj->bi", state, query_vec)
             logits[:, t] = self.out(readout)
@@ -264,22 +299,33 @@ class BlockMQAR(_BaseMQAR):
         tokens: torch.Tensor,
         roles: torch.Tensor,
         block_ids: torch.Tensor,
-        use_demix: bool | None = None,
-    ) -> torch.Tensor:
+        use_demix: bool | str | None = None,
+        return_stats: bool = False,
+    ):
         x = self._embed(tokens, roles)
         batch, length, _ = x.shape
         s = self.config.block_size
         n = self.config.num_blocks
         kpb = self.config.keys_per_block
-        demix = self.config.distinct_key_patterns if use_demix is None else use_demix
-        if demix and not self.config.distinct_key_patterns:
+        if use_demix is None:
+            mode = "demix" if self.config.distinct_key_patterns else "linear"
+        elif isinstance(use_demix, bool):
+            mode = "demix" if use_demix else "linear"
+        else:
+            mode = str(use_demix)
+        if mode not in {"linear", "demix", "trigger"}:
+            raise ValueError(f"unknown readout mode: {mode}")
+        if mode in {"demix", "trigger"} and not self.config.distinct_key_patterns:
             raise ValueError("demix readout requires distinct_key_patterns=True")
 
         state = x.new_zeros(batch, n, s, s)
+        counts = x.new_zeros(batch, n)
         pending_block = torch.zeros(batch, dtype=torch.long, device=x.device)
         pending_pattern = x.new_zeros(batch, s)
         logits = x.new_zeros(batch, length, self.config.num_values)
         arange = torch.arange(batch, device=x.device)
+        trigger_hits = 0.0
+        query_count = 0.0
 
         for t in range(length):
             role = roles[:, t]
@@ -293,6 +339,7 @@ class BlockMQAR(_BaseMQAR):
 
             is_key = role == ROLE_KEY
             is_value = role == ROLE_VALUE
+            is_query = role == ROLE_QUERY
             is_sep = role == ROLE_SEP
 
             pending_block = torch.where(is_key, block, pending_block)
@@ -301,17 +348,69 @@ class BlockMQAR(_BaseMQAR):
             update = val_vec.unsqueeze(2) * pending_pattern.unsqueeze(1)
             update = update * is_value.unsqueeze(-1).unsqueeze(-1)
             state[arange, pending_block] = state[arange, pending_block] + update
+            counts[arange, pending_block] = counts[arange, pending_block] + is_value.to(x.dtype)
 
             selected = state[arange, block]
-            if demix:
+            slot_readout = torch.einsum("bij,bj->bi", selected, pattern)
+            if mode in {"demix", "trigger"}:
                 values = torch.bmm(selected, self.demix[block])
                 offset = (tokens[:, t] % kpb).clamp(0, kpb - 1)
-                readout = values[arange, :, offset]
+                demix_readout = values[arange, :, offset]
+            if mode == "demix":
+                readout = demix_readout
+            elif mode == "trigger":
+                collision = counts[arange, block] > 1
+                readout = torch.where(collision.unsqueeze(-1), demix_readout, slot_readout)
+                trigger_hits += float((collision & is_query).sum())
+                query_count += float(is_query.sum())
             else:
-                readout = torch.einsum("bij,bj->bi", selected, pattern)
+                readout = slot_readout
             logits[:, t] = self.out(readout)
 
             pending_pattern = torch.where(is_sep.unsqueeze(-1), torch.zeros_like(pending_pattern), pending_pattern)
+
+        if return_stats:
+            rate = trigger_hits / max(query_count, 1.0)
+            return logits, {"trigger_rate": rate}
+        return logits
+
+
+class SlotMQAR(_BaseMQAR):
+    """Attention over ``num_blocks`` value slots (the slot-selection baseline)."""
+
+    def __init__(self, config: MQARConfig) -> None:
+        super().__init__(config, config.block_size)
+        self.query_proj = nn.Linear(config.d_model, config.block_size, bias=False)
+
+    def forward(self, tokens: torch.Tensor, roles: torch.Tensor, block_ids: torch.Tensor) -> torch.Tensor:
+        x = self._embed(tokens, roles)
+        batch, length, _ = x.shape
+        n = self.config.num_blocks
+        s = self.config.block_size
+        state = x.new_zeros(batch, n, s)
+        pending_block = torch.zeros(batch, dtype=torch.long, device=x.device)
+        logits = x.new_zeros(batch, length, self.config.num_values)
+        arange = torch.arange(batch, device=x.device)
+
+        for t in range(length):
+            role = roles[:, t]
+            block = block_ids[:, t].clamp_min(0)
+            val_vec = self.value_proj(x[:, t])
+            is_key = role == ROLE_KEY
+            is_value = role == ROLE_VALUE
+
+            pending_block = torch.where(is_key, block, pending_block)
+            active = is_value.float().unsqueeze(-1) * torch.nn.functional.one_hot(
+                pending_block, num_classes=n
+            ).float()
+            state = state + active.unsqueeze(-1) * val_vec.unsqueeze(1)
+
+            query_vec = self.query_proj(x[:, t])
+            scores = torch.einsum("bnd,bd->bn", state, query_vec)
+            attn = torch.softmax(scores, dim=-1)
+            readout = torch.einsum("bn,bnd->bd", attn, state)
+            logits[:, t] = self.out(readout)
+            # SEP resets no state; slots persist across the sequence.
 
         return logits
 
@@ -321,6 +420,8 @@ def build_model(kind: str, config: MQARConfig) -> nn.Module:
         return MatrixMQAR(config)
     if kind == "block":
         return BlockMQAR(config)
+    if kind == "slot":
+        return SlotMQAR(config)
     raise ValueError(f"unknown memory kind: {kind}")
 
 

@@ -35,7 +35,11 @@ from src.learned.mqar import (  # noqa: E402
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--kind", choices=["matrix", "block"], required=True)
+    p.add_argument("--kind", choices=["matrix", "block", "slot"], required=True)
+    p.add_argument("--update-rule", choices=["additive", "delta", "gated"], default="additive")
+    p.add_argument("--sparse-k", type=int, default=0)
+    p.add_argument("--sparse-v", type=int, default=0)
+    p.add_argument("--eval-trigger", action="store_true")
     p.add_argument("--num-blocks", type=int, default=64)
     p.add_argument("--block-size", type=int, default=4)
     p.add_argument("--keys-per-block", type=int, default=4)
@@ -69,6 +73,9 @@ def config_from_args(args: argparse.Namespace) -> MQARConfig:
         num_queries=args.num_queries,
         seed=args.seed,
         distinct_key_patterns=args.distinct_key_patterns,
+        update_rule=args.update_rule,
+        sparse_k=args.sparse_k,
+        sparse_v=args.sparse_v,
     )
 
 
@@ -93,12 +100,13 @@ def evaluate(
     batch_size: int,
     seed: int,
     device: torch.device,
-    use_demix: bool | None = None,
+    use_demix: bool | str | None = None,
 ) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     total_correct = 0
     total_count = 0
+    total_trigger = 0.0
     offset = 0
     while offset < length:
         b = min(batch_size, length - offset)
@@ -111,7 +119,13 @@ def evaluate(
             device=device,
         )
         if hasattr(model, "demix") and use_demix is not None:
-            logits = model(batch["tokens"], batch["roles"], batch["block_ids"], use_demix=use_demix)
+            if use_demix == "trigger":
+                logits, stats = model(
+                    batch["tokens"], batch["roles"], batch["block_ids"],
+                    use_demix="trigger", return_stats=True,
+                )
+            else:
+                logits = model(batch["tokens"], batch["roles"], batch["block_ids"], use_demix=use_demix)
         else:
             logits = model(batch["tokens"], batch["roles"], batch["block_ids"])
         mask = batch["targets"].ne(-100)
@@ -120,12 +134,15 @@ def evaluate(
             flat_targets = batch["targets"][mask]
             total_loss += float(nn.functional.cross_entropy(flat_logits, flat_targets)) * flat_targets.numel()
             total_correct += int((flat_logits.argmax(dim=-1) == flat_targets).sum())
+            if use_demix == "trigger":
+                total_trigger += float(stats["trigger_rate"]) * flat_targets.numel()
             total_count += int(flat_targets.numel())
         offset += b
     return {
         "loss": total_loss / max(total_count, 1),
         "accuracy": total_correct / max(total_count, 1),
         "n": total_count,
+        "trigger_rate": total_trigger / max(total_count, 1),
     }
 
 
@@ -205,8 +222,11 @@ def main() -> None:
     readouts = ["linear"]
     if args.kind == "block" and args.distinct_key_patterns:
         readouts.append("demix")
+        if args.eval_trigger:
+            readouts.append("trigger")
     for num_pairs in args.eval_pairs:
         for readout in readouts:
+            mode = readout if (args.kind == "block" and args.distinct_key_patterns) else None
             result = evaluate(
                 model,
                 config,
@@ -215,7 +235,7 @@ def main() -> None:
                 batch_size=args.batch_size,
                 seed=args.seed + 1000 + num_pairs,
                 device=device,
-                use_demix=(readout == "demix") if readout != "linear" else (False if args.distinct_key_patterns else None),
+                use_demix=mode,
             )
             rows.append(
                 {
@@ -226,9 +246,10 @@ def main() -> None:
                     "eval_n": result["n"],
                     "loss": result["loss"],
                     "accuracy": result["accuracy"],
+                    "trigger_rate": result.get("trigger_rate", 0.0),
                 }
             )
-            print(f"eval readout={readout:5s} pairs={num_pairs:3d} acc={result['accuracy']:.3f}", flush=True)
+            print(f"eval readout={readout:7s} pairs={num_pairs:3d} acc={result['accuracy']:.3f} trig={result.get('trigger_rate', 0.0):.3f}", flush=True)
 
     with (args.out / "metrics.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
