@@ -325,3 +325,48 @@ This is the clean positive result: slot-level linear readout collapses once
 the number of pairs exceeds the number of blocks, while exact block demixing
 recovers all keys through the full structured capacity.  The three seeds agree
 to within 0.01 at every cell.
+
+## Full MQAR suite on the cluster (job 131603)
+
+Job `131603` (`ssd-suite`) completed all 24 runs (8 configs × 3 seeds) in
+28.3 minutes.  All configs use 1024 state entries (except the `bs8` variant,
+which has 16 blocks × 8 keys = 128 total keys).  Mean accuracy by number of
+pairs:
+
+| config | 8 | 16 | 32 | 64 | 128 | 192 | 256 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `matrix_additive` | 1.000 | 1.000 | 0.985 | 0.837 | 0.478 | 0.305 | 0.206 |
+| `matrix_delta` | 0.999 | 0.988 | 0.861 | 0.517 | 0.254 | 0.175 | 0.127 |
+| `matrix_gated` | 1.000 | 1.000 | 0.985 | 0.832 | 0.474 | 0.296 | 0.204 |
+| `matrix_sparse` | 0.999 | 0.994 | 0.934 | 0.676 | 0.333 | 0.206 | 0.145 |
+| `slot_attention` | 0.120 | 0.065 | 0.034 | 0.013 | 0.007 | 0.007 | 0.006 |
+| `block_plain` linear | 1.000 | 1.000 | 1.000 | 1.000 | 0.169 | 0.037 | 0.020 |
+| `block_distinct` linear | 1.000 | 1.000 | 1.000 | 1.000 | 0.407 | 0.204 | 0.109 |
+| `block_distinct` demix | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `block_distinct` trigger | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `block_distinct_bs8` linear | 1.000 | 1.000 | 0.877 | 0.651 | 0.342 | — | — |
+| `block_distinct_bs8` demix | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | — | — |
+| `block_distinct_bs8` trigger | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | — | — |
+
+Trigger rate for `block_distinct`: 0 at 8/16/32/64, 0.855 at 128, 0.988 at
+192, 1.000 at 256.  For `block_distinct_bs8`: 0 at 8/16, 0.838 at 32, 0.996
+at 64, 1.000 at 128.
+
+Key observations:
+
+- Distinct-pattern block demixing is exact through the structured capacity of
+  256 pairs, while the slot-level linear readout collapses after 64 pairs.
+- The trigger matches demix accuracy exactly.  It costs nothing before block
+  collisions and approaches always-demix at full load, so it is an
+  adaptive-compute mechanism rather than a worst-case saving.
+- `block_plain` (one shared pattern per block) collapses at 128 pairs as
+  expected.
+- Among dense matrix variants, additive is best; delta-rule is worse at this
+  budget, gated matches additive, and sparse top-k key/value heads hurt.
+- `slot_attention` is near chance.  The current implementation attends over
+  unbound slot values and is not a valid attention baseline; it should be
+  fixed or reported as a failed probe, not used as the paper's slot-attention
+  comparison.
+- The `bs8` geometry (16 blocks × 8 keys) shows the same structured result
+  with only 128 keys: linear readout collapses after ~16 pairs, demix stays
+  exact through 128.
