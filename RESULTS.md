@@ -271,23 +271,20 @@ class at each query.  Both state types are matched to 1,024 state entries:
 the matrix uses `d_state = 32`; the block model uses `num_blocks = 64` blocks of
 size `4`, i.e. `64 * 4 * 4 = 1024` entries.
 
-Local single-seed validation (`3,000` steps, `batch=64`, `d_model=64`,
-`num_values=256`, 256 eval samples per cell):
+Cluster job `131029` (`ssd-mqar`, `u22`/`research`/`medium`, `gnode006`)
+completed in `00:27:12` with exit code `0:0`.  Results are 3 seeds, 3,000
+steps, `batch=64`, `d_model=64`, `num_values=256`, 256 eval samples per cell:
 
-| eval pairs | block accuracy | matrix accuracy |
+| eval pairs | block accuracy (mean ± std) | matrix accuracy (mean ± std) |
 |---:|---:|---:|
-| 8 | 1.000 | 1.000 |
-| 16 | 1.000 | 1.000 |
-| 32 | 1.000 | 0.986 |
-| 64 | 1.000 | 0.837 |
-| 128 | 0.167 | 0.486 |
+| 8 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| 16 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| 32 | 1.000 ± 0.000 | 0.987 ± 0.001 |
+| 64 | 1.000 ± 0.000 | 0.843 ± 0.009 |
+| 128 | 0.169 ± 0.003 | 0.483 ± 0.003 |
 
 This is the expected capacity signature: the block state is exact through its
 structured capacity (`num_blocks = 64`) and collapses at the collision cliff
 (`128` pairs), while the dense matrix degrades more gracefully but is already
-below the block model at 64 pairs.  The three-seed cluster run is needed before
-making the claim.
-
-Cluster job `131029` (`ssd-mqar`, `u22`/`research`/`medium`, `gnode006`) runs
-both state types for seeds 0, 1, 2 and writes
-`results/cluster_mqar/{block,matrix}_seed{0,1,2}/`.
+below the block model at 64 pairs.  The three seeds are tightly clustered, so
+the capacity crossing is not a seed artifact.
