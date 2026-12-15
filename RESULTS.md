@@ -370,3 +370,51 @@ Key observations:
 - The `bs8` geometry (16 blocks × 8 keys) shows the same structured result
   with only 128 keys: linear readout collapses after ~16 pairs, demix stays
   exact through 128.
+
+## Extended MQAR suite on the cluster (job 131792)
+
+The extended suite reran all original configs and added three: a **fixed
+key-bound slot-attention baseline** at `L=32`, `L=64`, and `L=128`, plus a
+keys-per-block ablation (`num_blocks=64`, `block_size=4`, `keys_per_block=2`).
+It completed in **1915.0 s (~31.9 min)**, 33/33 runs ok, 3 seeds per config.
+
+| config / readout | 8 | 16 | 32 | 64 | 128 | 192 | 256 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| matrix additive | 1.000 | 1.000 | 0.985 | 0.837 | 0.478 | 0.305 | 0.206 |
+| matrix delta | 0.999 | 0.988 | 0.861 | 0.517 | 0.254 | 0.175 | 0.127 |
+| matrix gated | 1.000 | 1.000 | 0.985 | 0.832 | 0.474 | 0.296 | 0.204 |
+| matrix sparse | 0.999 | 0.994 | 0.934 | 0.676 | 0.333 | 0.206 | 0.145 |
+| slot attention (L32) | 1.000 | 1.000 | 1.000 | 0.322 | 0.072 | 0.036 | 0.023 |
+| slot attention L64 | 0.9998 | 0.9997 | 0.9993 | 0.9981 | 0.056 | 0.024 | 0.014 |
+| slot attention L128 | 0.895 | 0.773 | 0.576 | 0.314 | 0.124 | 0.008 | 0.007 |
+| block plain | 1.000 | 1.000 | 1.000 | 1.000 | 0.169 | 0.037 | 0.020 |
+| block distinct linear | 1.000 | 1.000 | 1.000 | 1.000 | 0.407 | 0.204 | 0.109 |
+| block distinct demix | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| block distinct trigger | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| block distinct bs8 linear | 1.000 | 1.000 | 0.877 | 0.651 | 0.342 | — | — |
+| block distinct bs8 demix | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | — | — |
+| block distinct bs8 trigger | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | — | — |
+| block distinct kpb2 linear | 1.000 | 1.000 | 1.000 | 1.000 | 0.436 | — | — |
+| block distinct kpb2 demix | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | — | — |
+| block distinct kpb2 trigger | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | — | — |
+
+Trigger rates:
+
+- `block_distinct`: 0 through 64 pairs; 0.855 at 128, 0.988 at 192, 1.000 at 256.
+- `block_distinct_bs8`: 0 at 8/16; 0.838 at 32, 0.996 at 64, 1.000 at 128.
+- `block_distinct_kpb2`: 0 through 64 pairs; 1.000 at 128.
+
+Observations:
+
+- The fixed slot-attention baseline is now valid: L32 is exact through its
+  32-slot capacity and collapses at 64; L64 is exact through 64 and collapses
+  at 128. L128 does not reach its nominal capacity — accuracy falls to 0.576
+  already at 32 pairs, so adding slots with shorter key dimensions is not free.
+- Block distinct demix remains exact through all 256 pairs; slot-level linear
+  readout degrades once blocks collide.
+- The `kpb2` ablation moves the capacity boundary as predicted: 128 keys total,
+  linear exact through 64 then 0.436 at 128, demix exact through 128.
+- Triggered demix matches demix accuracy at every point; triggers are zero
+  before collisions and reach 1.0 at full block capacity.
+- Matrix update rules replicate: additive best, gated essentially tied, delta
+  worse at the same step budget, sparse top-k heads hurt.
